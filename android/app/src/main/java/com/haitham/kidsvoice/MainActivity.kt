@@ -206,12 +206,15 @@ class MainActivity : Activity(), EngineListener {
     }
 
     private fun toggle() {
+        CrashMark.mark("tap: talk button")
         val e = engine
-        if (e != null && e.state != ChatState.Idle && e.state != ChatState.Error) { e.stopSession(); return }
+        if (e != null && e.state != ChatState.Idle && e.state != ChatState.Error) { e.stopSession(); updateKidUi(ChatState.Idle); return }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            kidMsg.text = "لحظة، نسأل بابا أو ماما إذن المايك..."
+            status.text = "ننتظر إذن المايكروفون"
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return }
-        if (busyLoading) return
-        if (models.missing().isNotEmpty()) { autoPrepare(); if (!busyLoading && unmetered().not()) {} ; return }
+        if (busyLoading) { kidMsg.text = "لولو لسه تتجهز... انتظري شوي"; return }
+        if (models.missing().isNotEmpty()) { autoPrepare(); return }
         busyLoading = true; kidMsg.text = "لولو تصحصح..."
         ui.launch {
             try { val eng = ensureEngine(); eng.load(); kidMsg.text = ""; eng.startSession() }
@@ -220,6 +223,19 @@ class MainActivity : Activity(), EngineListener {
                 status.text = "خطأ: ${t.message}"; android.util.Log.e("KidsVoice", "start", t)
             }
             busyLoading = false
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 1) return
+        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            kidMsg.text = "يلا! اضغطي الزر مرة ثانية وكلميني"
+            status.text = "تم منح إذن المايكروفون"
+            toggle()
+        } else {
+            kidMsg.text = "لولو ما تقدر تسمعك بدون إذن المايك. قولي لماما أو بابا يساعدونها."
+            status.text = "إذن المايكروفون مرفوض. فعّليه من: إعدادات الجهاز > التطبيقات > لولو > الأذونات > المايكروفون، ثم ارجعي للتطبيق."
         }
     }
 

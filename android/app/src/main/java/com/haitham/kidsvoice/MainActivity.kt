@@ -42,6 +42,8 @@ class MainActivity : Activity(), EngineListener {
     private var busyLoading = false
     private var lastCrash: String? = null
     private var curPitch = 1f
+    private var curGain = 1f
+    private lateinit var gainTv: TextView
     private var curSpeed = 1f
 
     // kid layer
@@ -79,7 +81,7 @@ class MainActivity : Activity(), EngineListener {
             prevHandler?.uncaughtException(t, e)
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        curPitch = prefs().getFloat("pitch", 1.2f); curSpeed = prefs().getFloat("speed", 1f) // friendly default: slightly raised pitch, chosen by us so kids never see a slider
+        curGain = prefs().getFloat("gain", 1f); curPitch = prefs().getFloat("pitch", 1.2f); curSpeed = prefs().getFloat("speed", 1f) // friendly default: slightly raised pitch, chosen by us so kids never see a slider
         val dp = resources.displayMetrics.density
 
         // ---------------- kid layer
@@ -121,6 +123,9 @@ class MainActivity : Activity(), EngineListener {
         speedBar = seek(((curSpeed - 0.8f) * 100).toInt(), 50) { applyVoice(null, 0.8f + it / 100f) }
         root.addView(tv(14f, true).apply { text = "ضبط الصوت (الأصوات الأصلية بالغة، هذا رفع نبرة وليس صوت طفلة حقيقية)" })
         root.addView(pitchTv); root.addView(pitchBar); root.addView(speedTv); root.addView(speedBar)
+        gainTv = tv(14f)
+        val gainBar = seek(((curGain - 0.5f) * 100).toInt(), 350) { curGain = 0.5f + it / 100f; applyVoice(null, null) }
+        root.addView(gainTv); root.addView(gainBar)
         val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("عادي" to 1.0f, "لطيف" to 1.15f, "طفولي خفيف" to 1.3f, "طفولي أعلى" to 1.45f).forEach { (n, p) ->
             presets.addView(Button(this).apply { text = n; textSize = 12f; setOnClickListener { pitchBar.progress = ((p - 0.8f) * 100).toInt(); applyVoice(p, null); testVoice() } },
@@ -202,7 +207,7 @@ class MainActivity : Activity(), EngineListener {
     }
 
     private fun ensureEngine(): VoiceEngine = engine ?: VoiceEngine(applicationContext, models, CoroutineScope(SupervisorJob() + Dispatchers.Default), this).also {
-        engine = it; it.pitch = curPitch; it.speechSpeed = curSpeed; it.speakerId = prefs().getInt("sid", 0)
+        engine = it; it.pitch = curPitch; it.gain = curGain; it.speechSpeed = curSpeed; it.speakerId = prefs().getInt("sid", 0)
     }
 
     private fun toggle() {
@@ -243,8 +248,9 @@ class MainActivity : Activity(), EngineListener {
         if (p != null) curPitch = p
         if (s != null) curSpeed = s
         pitchTv.text = "النبرة: x${"%.2f".format(curPitch)}"; speedTv.text = "السرعة: x${"%.2f".format(curSpeed)}"
-        engine?.pitch = curPitch; engine?.speechSpeed = curSpeed
-        prefs().edit().putFloat("pitch", curPitch).putFloat("speed", curSpeed).apply()
+        gainTv.text = "علو الصوت (فوق التلقائي): x${"%.2f".format(curGain)}"
+        engine?.pitch = curPitch; engine?.speechSpeed = curSpeed; engine?.gain = curGain
+        prefs().edit().putFloat("gain", curGain).putFloat("pitch", curPitch).putFloat("speed", curSpeed).apply()
     }
 
     private fun testVoice() {

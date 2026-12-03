@@ -26,7 +26,7 @@ class Models(context: Context) {
     val llmAlt = File(root, LLM_ALT)
 
     /** The biggest LLM that is present. */
-    fun llmFile(): File? = listOf(llmMain, llmAlt).firstOrNull { it.isFile && it.length() > 100_000_000 }
+    fun llmFile(): File? = listOf(llmMain, llmAlt).firstOrNull { it.isFile && it.length() > (if (it == llmMain) 700_000_000L else 1_000_000_000L) }
 
     fun missing(): List<String> = buildList {
         if (!vad.isFile) add("VAD (Silero)")
@@ -50,6 +50,7 @@ class Models(context: Context) {
         val archive = File(root, "$label.tar.bz2")
         fetch(url, archive, label, onProgress)
         onProgress("$label: unpacking")
+        CrashMark.mark("download: $label unpacking")
         TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(FileInputStream(archive), 1 shl 16))).use { tar ->
             while (true) {
                 val e = tar.nextEntry ?: break
@@ -68,9 +69,11 @@ class Models(context: Context) {
         val part = File(dest.path + ".part")
         val have = if (part.isFile) part.length() else 0L
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 20_000; c.readTimeout = 60_000; c.instanceFollowRedirects = true
+        c.connectTimeout = 20_000; c.readTimeout = 30_000; c.instanceFollowRedirects = true
         if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+        CrashMark.mark("download: $label connecting")
         val code = c.responseCode
+        if (code == 416) { part.delete(); c.disconnect(); throw IllegalStateException("$label: stale partial file removed, retry") }
         check(code == 200 || code == 206) { "$label: HTTP $code" }
         val resume = code == 206 && have > 0
         val total = (if (resume) have else 0L) + c.contentLengthLong
@@ -88,7 +91,12 @@ class Models(context: Context) {
                 }
             }
         }
+        if (c.contentLengthLong > 0 && done != total) {
+            part.delete()
+            throw IllegalStateException("$label: size mismatch ($done of $total), removed, retry")
+        }
         check(part.renameTo(dest)) { "$label: rename failed" }
+        CrashMark.mark("download: $label done, ${done / 1_000_000} MB")
     }
 
     companion object {

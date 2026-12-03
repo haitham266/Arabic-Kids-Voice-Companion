@@ -83,6 +83,8 @@ class VoiceEngine(
     @Volatile var state = ChatState.Idle; private set
     @Volatile var speakerId = 0
     @Volatile var speechSpeed = 1.0f
+    /** Parent-set loudness multiplier on top of the automatic level (1.0 = normal). */
+    @Volatile var gain = 1.0f
     /** Playback pitch (1.0 = unchanged). Raised pitch makes the adult preset voice sound smaller; it is not a real child voice. */
     @Volatile var pitch = 1.0f
     var metrics = Metrics(); private set
@@ -137,6 +139,7 @@ class VoiceEngine(
         require(miss.isEmpty()) { "نواقص: " + miss.joinToString() }
 
         var t = SystemClock.elapsedRealtime()
+        CrashMark.mark("engine: loading VAD")
         vad = Vad(config = VadModelConfig(
             sileroVadModelConfig = SileroVadModelConfig(
                 model = models.vad.path, threshold = 0.5f, minSilenceDuration = 0.7f,
@@ -145,6 +148,7 @@ class VoiceEngine(
         log("VAD loaded ${SystemClock.elapsedRealtime() - t} ms")
 
         t = SystemClock.elapsedRealtime()
+        CrashMark.mark("engine: loading ASR")
         val ad = models.asrDir.path
         asr = OfflineRecognizer(config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
@@ -155,6 +159,7 @@ class VoiceEngine(
         log("ASR loaded ${SystemClock.elapsedRealtime() - t} ms")
 
         t = SystemClock.elapsedRealtime()
+        CrashMark.mark("engine: loading TTS")
         val td = models.ttsDir.path
         tts = OfflineTts(config = OfflineTtsConfig(model = OfflineTtsModelConfig(
             supertonic = OfflineTtsSupertonicModelConfig(
@@ -165,12 +170,25 @@ class VoiceEngine(
         log("TTS loaded ${SystemClock.elapsedRealtime() - t} ms, voices=${tts!!.numSpeakers()}, sr=${tts!!.sampleRate()}")
 
         t = SystemClock.elapsedRealtime()
+        CrashMark.mark("engine: loading LLM")
         val eng = AiChat.getInferenceEngine(ctx)
         withTimeout(20_000) { eng.state.first { it is InferenceEngine.State.Initialized || it is InferenceEngine.State.ModelReady } }
         if (eng.state.value is InferenceEngine.State.Initialized) {
-            eng.loadModel(models.llmFile()!!.path)
-            eng.setSystemPrompt(Persona.SYSTEM_PROMPT)
+            val path = models.llmFile()!!.path
+            // The native loader can block forever on a bad file and cannot be cancelled, so it runs
+            // in its own coroutine and we stop WAITING for it after 150 s (then the user sees a friendly error).
+            val job = kotlinx.coroutines.CompletableDeferred<Unit>()
+            Thread {
+                try { kotlinx.coroutines.runBlocking { eng.loadModel(path); CrashMark.mark("engine: LLM system prompt"); eng.setSystemPrompt(Persona.SYSTEM_PROMPT) }; job.complete(Unit) }
+                catch (e: Throwable) { job.completeExceptionally(e) }
+            }.also { it.isDaemon = true; it.name = "llm-load" }.start()
+            try { withTimeout(150_000) { job.await() } }
+            catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                CrashMark.mark("engine: LLM load TIMEOUT 150s")
+                throw IllegalStateException("LLM load timeout (file may be corrupt: delete the models folder and download again)")
+            }
         }
+        CrashMark.mark("engine: all models loaded")
         llm = eng
         log("LLM (${models.llmFile()!!.name}) loaded + system prompt ${SystemClock.elapsedRealtime() - t} ms")
 
@@ -184,7 +202,7 @@ class VoiceEngine(
         val min = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
         return AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                 .setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
@@ -278,6 +296,29 @@ class VoiceEngine(
         metrics = metrics.copy(interruptStopMs = SystemClock.elapsedRealtime() - t)
         listener.onMetrics(metrics)
         setState(ChatState.Listening)
+    }
+
+    private var sentPeakIn = 0f
+    private var sentPeakOut = 0f
+    private var autoGain = 0f
+
+    /** Raises quiet speech toward ~85% of full scale (max x8), then soft-limits so it never hard-clips. Edits [c] in place. */
+    private fun applyGain(c: FloatArray) {
+        var pk = 0f
+        for (x in c) { val a = kotlin.math.abs(x); if (a > pk) pk = a }
+        if (pk > sentPeakIn) sentPeakIn = pk
+        if (sentPeakIn > 0.0005f) {
+            val target = (0.85f / sentPeakIn).coerceIn(1f, 8f)
+            autoGain = if (autoGain == 0f) target else minOf(autoGain, target)
+        } else if (autoGain == 0f) autoGain = 1f
+        val g = autoGain * gain
+        var po = 0f
+        for (i in c.indices) {
+            val y = c[i] * g; val a = kotlin.math.abs(y)
+            val o = if (a <= 0.8f) y else Math.signum(y) * (0.8f + 0.2f * kotlin.math.tanh((a - 0.8f) / 0.2f).toFloat())
+            c[i] = o; val ao = kotlin.math.abs(o); if (ao > po) po = ao
+        }
+        if (po > sentPeakOut) sentPeakOut = po
     }
 
     private fun stopPlayback() {
@@ -375,6 +416,8 @@ class VoiceEngine(
         val ts = SystemClock.elapsedRealtime()
         var firstAt = -1L
         val job = coroutineContext
+        sentPeakIn = 0f; sentPeakOut = 0f; autoGain = 0f
+        runCatching { tr.setVolume(1f) }
         tr.play()
         runCatching { tr.playbackParams = android.media.PlaybackParams().setSpeed(1f).setPitch(pitch.coerceIn(0.5f, 2.0f)) }
         try {
@@ -392,6 +435,7 @@ class VoiceEngine(
                         listener.onMetrics(metrics)
                         if (state != ChatState.Interrupted) setState(ChatState.Speaking)
                     }
+                    applyGain(chunk)
                     recordLevels(chunk, tr)
                     var off = 0
                     while (off < chunk.size) {
@@ -413,6 +457,7 @@ class VoiceEngine(
             if (!job.isActive) stopPlayback()
         }
         CrashMark.mark("tts: sentence done")
+        log("audio: usage=MEDIA route=" + (track?.routedDevice?.type ?: -1) + " peak in=" + "%.3f".format(sentPeakIn) + " out=" + "%.3f".format(sentPeakOut) + " autoGain=" + "%.1f".format(autoGain) + " userGain=" + "%.2f".format(gain))
         return if (firstAt > 0) firstAt - turnStart else -1
     }
 

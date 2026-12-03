@@ -1,0 +1,6 @@
+android/third_party/
+android/app/libs/*.aar
+android/.gradle/
+android/**/build/
+android/local.properties
+*.apk

@@ -301,7 +301,7 @@ class VoiceEngine(
             var first = -1L; var tokens = 0; var lastTok = tl
             var newTurn = true
             try {
-                eng.sendUserPrompt(text + Persona.NO_THINK, 160).collect { tok ->
+                eng.sendUserPrompt(if (models.llmFile()?.name?.contains("Qwen3") == true) text + Persona.NO_THINK else text, 160).collect { tok ->
                     tokens++
                     val now = SystemClock.elapsedRealtime()
                     if (first < 0) first = now - tl

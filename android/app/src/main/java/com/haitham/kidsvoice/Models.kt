@@ -22,26 +22,26 @@ class Models(context: Context) {
     val vad = File(root, "silero_vad.onnx")
     val asrDir = File(root, ASR_DIR)
     val ttsDir = File(root, TTS_DIR)
-    val llmSmart = File(root, LLM_SMART)
-    val llmLite = File(root, LLM_LITE)
+    val llmMain = File(root, LLM_MAIN)
+    val llmAlt = File(root, LLM_ALT)
 
     /** The biggest LLM that is present. */
-    fun llmFile(): File? = listOf(llmSmart, llmLite).firstOrNull { it.isFile && it.length() > 100_000_000 }
+    fun llmFile(): File? = listOf(llmMain, llmAlt).firstOrNull { it.isFile && it.length() > 100_000_000 }
 
     fun missing(): List<String> = buildList {
         if (!vad.isFile) add("VAD (Silero)")
         if (!File(asrDir, "encoder_model.ort").isFile) add("ASR (Moonshine Arabic)")
         if (!File(ttsDir, "voice.bin").isFile) add("TTS (Supertonic-3)")
-        if (llmFile() == null) add("LLM (Qwen3 GGUF)")
+        if (llmFile() == null) add("LLM (Gemma 3 GGUF or Qwen3 GGUF)")
     }
 
-    suspend fun download(includeSmartLlm: Boolean, onProgress: (String) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun download(alt: Boolean, onProgress: (String) -> Unit) = withContext(Dispatchers.IO) {
         if (!vad.isFile) fetch(VAD_URL, vad, "VAD", onProgress)
         if (!File(asrDir, "encoder_model.ort").isFile) fetchAndUnpack(ASR_URL, "ASR", onProgress)
         if (!File(ttsDir, "voice.bin").isFile) fetchAndUnpack(TTS_URL, "TTS", onProgress)
         if (llmFile() == null) {
-            if (includeSmartLlm) fetch(LLM_SMART_URL, llmSmart, "LLM 1.7B", onProgress)
-            else fetch(LLM_LITE_URL, llmLite, "LLM 0.6B", onProgress)
+            if (alt) fetch(LLM_ALT_URL, llmAlt, "LLM Qwen3 1.7B", onProgress)
+            else fetch(LLM_MAIN_URL, llmMain, "LLM Gemma 3 1B", onProgress)
         }
         onProgress("done")
     }
@@ -90,13 +90,13 @@ class Models(context: Context) {
     companion object {
         const val ASR_DIR = "sherpa-onnx-moonshine-base-ar-quantized-2026-02-27"
         const val TTS_DIR = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
-        const val LLM_SMART = "Qwen3-1.7B-Q4_K_M.gguf"
-        const val LLM_LITE = "Qwen3-0.6B-Q4_K_M.gguf"
+        const val LLM_MAIN = "gemma-3-1b-it-Q4_K_M.gguf"
+        const val LLM_ALT = "Qwen3-1.7B-Q4_K_M.gguf"
         private const val GH = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
         const val VAD_URL = "$GH/asr-models/silero_vad.onnx"
         const val ASR_URL = "$GH/asr-models/$ASR_DIR.tar.bz2"
         const val TTS_URL = "$GH/tts-models/$TTS_DIR.tar.bz2"
-        const val LLM_SMART_URL = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/$LLM_SMART"
-        const val LLM_LITE_URL = "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/$LLM_LITE"
+        const val LLM_MAIN_URL = "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/$LLM_MAIN"
+        const val LLM_ALT_URL = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/$LLM_ALT"
     }
 }

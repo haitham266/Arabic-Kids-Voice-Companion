@@ -129,9 +129,7 @@ class MainActivity : Activity(), EngineListener {
         root.addView(presets)
         applyVoice(curPitch, curSpeed)
         transcript = tv(15f).apply { setPadding(0, 16, 0, 16) }; root.addView(transcript)
-        lastCrash?.let { transcript.text = "للأهل فقط: آخر تشغيل انتهى فجأة عند الخطوة:
-$it
-(أرسل لقطة لهذه الشاشة مع أي بلاغ)" }
+        lastCrash?.let { transcript.text = "للأهل فقط: آخر تشغيل انتهى فجأة عند الخطوة:\n$it\n(أرسل لقطة لهذه الشاشة مع أي بلاغ)" }
         root.addView(tv(15f, true).apply { text = "شاشة التشخيص (قياسات حقيقية من جهازك)" })
         diag = tv(13f).apply { typeface = Typeface.MONOSPACE; textDirection = View.TEXT_DIRECTION_LTR }; root.addView(diag)
         parentLayer = ScrollView(this).apply { addView(root); setBackgroundColor(Color.WHITE); visibility = View.GONE }

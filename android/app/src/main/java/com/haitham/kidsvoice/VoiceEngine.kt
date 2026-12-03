@@ -378,26 +378,33 @@ class VoiceEngine(
         tr.play()
         runCatching { tr.playbackParams = android.media.PlaybackParams().setSpeed(1f).setPitch(pitch.coerceIn(0.5f, 2.0f)) }
         try {
-            t.generateWithConfigAndCallback(text, gen) { chunk ->
-                if (!job.isActive) return@generateWithConfigAndCallback 0
-                if (firstAt < 0) {
-                    firstAt = SystemClock.elapsedRealtime()
-                    CrashMark.mark("tts: first audio chunk")
-                    metrics = metrics.copy(ttsFirstChunkMs = firstAt - ts, endToFirstAudioMs = firstAt - turnStart)
-                    listener.onMetrics(metrics)
-                    if (state != ChatState.Interrupted) setState(ChatState.Speaking)
+            // IMPORTANT: an explicit object, never a lambda. sherpa-onnx's JNI looks up the
+            // callback by the exact specialized signature "invoke([F)Ljava/lang/Integer;", which
+            // Kotlin generates only for an explicit override - a plain lambda has just the erased
+            // bridge method, the native lookup fails, and the process aborts (SIGABRT, uncatchable).
+            val cb = object : (FloatArray) -> Int {
+                override fun invoke(chunk: FloatArray): Int {
+                    if (!job.isActive) return 0
+                    if (firstAt < 0) {
+                        firstAt = SystemClock.elapsedRealtime()
+                        CrashMark.mark("tts: first audio chunk")
+                        metrics = metrics.copy(ttsFirstChunkMs = firstAt - ts, endToFirstAudioMs = firstAt - turnStart)
+                        listener.onMetrics(metrics)
+                        if (state != ChatState.Interrupted) setState(ChatState.Speaking)
+                    }
+                    recordLevels(chunk, tr)
+                    var off = 0
+                    while (off < chunk.size) {
+                        if (!job.isActive) return 0
+                        val n = minOf(2048, chunk.size - off)
+                        val w = tr.write(chunk, off, n, AudioTrack.WRITE_BLOCKING)
+                        if (w < 0) return 0
+                        off += w
+                    }
+                    return 1
                 }
-                recordLevels(chunk, tr)
-                var off = 0
-                while (off < chunk.size) {
-                    if (!job.isActive) return@generateWithConfigAndCallback 0
-                    val n = minOf(2048, chunk.size - off)
-                    val w = tr.write(chunk, off, n, AudioTrack.WRITE_BLOCKING)
-                    if (w < 0) return@generateWithConfigAndCallback 0
-                    off += w
-                }
-                1
             }
+            t.generateWithConfigAndCallback(text, gen, cb)
             // let the buffered tail finish unless cancelled
             val tailMs = 300L
             val end = SystemClock.elapsedRealtime() + tailMs

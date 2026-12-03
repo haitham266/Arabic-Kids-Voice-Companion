@@ -97,6 +97,32 @@ class VoiceEngine(
     @Volatile private var turnJob: Job? = null
     @Volatile private var bargeInSeen = false
     private var loaded = false
+    private val levelFrames = ArrayList<Float>()
+    private var levelBase = -1L
+    private var levelFrameSize = 960
+
+    /** Loudness (0..1) of the audio that is playing right now, used by the avatar mouth. */
+    fun currentLevel(): Float {
+        val tr = track ?: return 0f
+        synchronized(levelFrames) {
+            if (levelBase < 0 || levelFrames.isEmpty()) return 0f
+            val head = tr.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            val idx = ((head - levelBase) / levelFrameSize).toInt()
+            return if (idx in 0 until levelFrames.size) levelFrames[idx] else 0f
+        }
+    }
+    private fun recordLevels(chunk: FloatArray, tr: AudioTrack) {
+        synchronized(levelFrames) {
+            if (levelFrames.isEmpty()) levelBase = tr.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            levelFrameSize = max(1, tr.sampleRate / 50)
+            var i = 0
+            while (i < chunk.size) {
+                val e = minOf(chunk.size, i + levelFrameSize); var sum = 0.0
+                for (k in i until e) sum += chunk[k] * chunk[k]
+                levelFrames.add(kotlin.math.sqrt(sum / (e - i)).toFloat().times(4f).coerceIn(0f, 1f)); i = e
+            }
+        }
+    }
 
     private fun setState(s: ChatState) { state = s; listener.onState(s) }
     private fun log(s: String) { Log.i(TAG, s); listener.onLog(s) }
@@ -253,6 +279,7 @@ class VoiceEngine(
 
     private fun stopPlayback() {
         track?.let { runCatching { it.pause(); it.flush() } }
+        synchronized(levelFrames) { levelFrames.clear(); levelBase = -1 }
     }
 
     // ---------------------------------------------------------------- one conversation turn
@@ -321,6 +348,7 @@ class VoiceEngine(
             }
             speaker.join()
         }
+        synchronized(levelFrames) { levelFrames.clear(); levelBase = -1 }
         if (coroutineContext.isActive && !bargeInSeen) setState(ChatState.Listening)
     }
 
@@ -343,6 +371,7 @@ class VoiceEngine(
                     listener.onMetrics(metrics)
                     if (state != ChatState.Interrupted) setState(ChatState.Speaking)
                 }
+                recordLevels(chunk, tr)
                 var off = 0
                 while (off < chunk.size) {
                     if (!job.isActive) return@generateWithConfigAndCallback 0

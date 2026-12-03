@@ -37,6 +37,7 @@ class MainActivity : Activity(), EngineListener {
     private lateinit var startBtn: Button
     private lateinit var voiceBtn: Button
     private var busyLoading = false
+    private lateinit var avatar: AvatarView
     private lateinit var pitchTv: TextView
     private lateinit var speedTv: TextView
     private lateinit var pitchBar: SeekBar
@@ -70,6 +71,8 @@ class MainActivity : Activity(), EngineListener {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 48, 32, 32); layoutDirection = View.LAYOUT_DIRECTION_RTL }
         fun tv(size: Float, bold: Boolean = false) = TextView(this).apply { textSize = size; textDirection = View.TEXT_DIRECTION_RTL; if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD) }
         root.addView(tv(22f, true).apply { text = "لولو (نموذج المرحلة الأولى)" })
+        avatar = AvatarView(this).apply { levelSource = { engine?.currentLevel() ?: 0f } }
+        root.addView(avatar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (300 * resources.displayMetrics.density).toInt()))
         status = tv(20f, true).apply { text = "متوقفة"; setPadding(0, 16, 0, 8) }; root.addView(status)
         mic = tv(15f).apply { text = "الميكروفون: مغلق"; setTextColor(Color.GRAY) }; root.addView(mic)
         startBtn = Button(this).apply { text = "ابدأ المحادثة"; setOnClickListener { toggle() } }; root.addView(startBtn)
@@ -172,7 +175,7 @@ class MainActivity : Activity(), EngineListener {
             ChatState.Interrupted -> "تمت المقاطعة" to Color.rgb(160, 0, 160)
             ChatState.Error -> "خطأ" to Color.RED
         }
-        status.text = label; status.setTextColor(color)
+        status.text = label; status.setTextColor(color); avatar.state = s
         val on = s != ChatState.Idle && s != ChatState.Error
         mic.text = if (on) "● الميكروفون يعمل" else "الميكروفون: مغلق"; mic.setTextColor(if (on) Color.RED else Color.GRAY)
         startBtn.text = if (on) "أوقف المحادثة" else "ابدأ المحادثة"

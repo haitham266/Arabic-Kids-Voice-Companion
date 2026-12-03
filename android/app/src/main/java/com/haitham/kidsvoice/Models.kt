@@ -66,20 +66,24 @@ class Models(context: Context) {
 
     private fun fetch(url: String, dest: File, label: String, onProgress: (String) -> Unit) {
         val part = File(dest.path + ".part")
+        val have = if (part.isFile) part.length() else 0L
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 20_000; c.readTimeout = 60_000; c.instanceFollowRedirects = true
-        check(c.responseCode == 200) { "$label: HTTP ${c.responseCode}" }
-        val total = c.contentLengthLong
-        var done = 0L; var lastReport = 0L
+        if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+        val code = c.responseCode
+        check(code == 200 || code == 206) { "$label: HTTP $code" }
+        val resume = code == 206 && have > 0
+        val total = (if (resume) have else 0L) + c.contentLengthLong
+        var done = if (resume) have else 0L; var lastReport = 0L
         c.inputStream.use { ins ->
-            part.outputStream().use { out ->
+            java.io.FileOutputStream(part, resume).use { out ->
                 val buf = ByteArray(1 shl 16)
                 while (true) {
                     val n = ins.read(buf); if (n < 0) break
                     out.write(buf, 0, n); done += n
                     if (done - lastReport > 2_000_000) {
                         lastReport = done
-                        onProgress("$label: ${done / 1_000_000} / ${if (total > 0) total / 1_000_000 else "?"} MB")
+                        onProgress("$label: ${done / 1_000_000} / ${if (c.contentLengthLong > 0) total / 1_000_000 else "?"} MB")
                     }
                 }
             }

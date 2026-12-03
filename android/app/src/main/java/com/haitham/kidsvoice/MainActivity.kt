@@ -2,82 +2,103 @@ package com.haitham.kidsvoice
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.content.Context
 import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 /**
- * Phase 1 screen: engineering prototype. Start/stop, state indicator, transcript, diagnostics.
- * The final character UI comes in phase 4.
+ * Kid screen: the character and one big talk button. Nothing technical.
+ * Everything technical (models, voice tuning, transcript, diagnostics, errors) is in the parent area:
+ * long-press the small top corner for 2 seconds, then answer a simple sum.
  */
 class MainActivity : Activity(), EngineListener {
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var models: Models
     private var engine: VoiceEngine? = null
+    private var busyLoading = false
+    private var curPitch = 1f
+    private var curSpeed = 1f
 
+    // kid layer
+    private lateinit var avatar: AvatarView
+    private lateinit var kidMsg: TextView
+    private lateinit var kidBar: ProgressBar
+    private lateinit var talkBtn: Button
+    // parent layer
+    private lateinit var parent: ScrollView
     private lateinit var status: TextView
-    private lateinit var mic: TextView
     private lateinit var modelInfo: TextView
     private lateinit var transcript: TextView
     private lateinit var diag: TextView
-    private lateinit var startBtn: Button
     private lateinit var voiceBtn: Button
-    private var busyLoading = false
-    private lateinit var avatar: AvatarView
     private lateinit var pitchTv: TextView
     private lateinit var speedTv: TextView
     private lateinit var pitchBar: SeekBar
     private lateinit var speedBar: SeekBar
-    private var curPitch = 1f
-    private var curSpeed = 1f
 
-    private fun applyVoice(p: Float?, s: Float?) {
-        if (p != null) curPitch = p
-        if (s != null) curSpeed = s
-        pitchTv.text = "النبرة: x${"%.2f".format(curPitch)}"
-        speedTv.text = "السرعة: x${"%.2f".format(curSpeed)}"
-        engine?.pitch = curPitch; engine?.speechSpeed = curSpeed
-        getSharedPreferences("voice", Context.MODE_PRIVATE).edit().putFloat("pitch", curPitch).putFloat("speed", curSpeed).apply()
+    private fun tv(size: Float, bold: Boolean = false) = TextView(this).apply {
+        textSize = size; textDirection = View.TEXT_DIRECTION_RTL
+        if (bold) setTypeface(typeface, Typeface.BOLD)
     }
-    private fun nextVoiceTest(advance: Boolean) = if (advance) nextVoice() else testVoice()
-    private fun testVoice() {
-        if (busyLoading) return
-        busyLoading = true
-        ui.launch {
-            try { val eng = ensureEngine(); eng.load(); eng.sayTest("مرحبا يا حبيبتي! أنا لولو. يلا نلعب لعبة حلوة!") }
-            catch (t: Throwable) { status.text = "خطأ: ${t.message}" }
-            busyLoading = false
-        }
-    }
+    private fun prefs() = getSharedPreferences("voice", Context.MODE_PRIVATE)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         models = Models(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 48, 32, 32); layoutDirection = View.LAYOUT_DIRECTION_RTL }
-        fun tv(size: Float, bold: Boolean = false) = TextView(this).apply { textSize = size; textDirection = View.TEXT_DIRECTION_RTL; if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD) }
-        root.addView(tv(22f, true).apply { text = "لولو (نموذج المرحلة الأولى)" })
+        curPitch = prefs().getFloat("pitch", 1f); curSpeed = prefs().getFloat("speed", 1f)
+        val dp = resources.displayMetrics.density
+
+        // ---------------- kid layer
+        val kid = FrameLayout(this)
         avatar = AvatarView(this).apply { levelSource = { engine?.currentLevel() ?: 0f } }
-        root.addView(avatar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (300 * resources.displayMetrics.density).toInt()))
-        status = tv(20f, true).apply { text = "متوقفة"; setPadding(0, 16, 0, 8) }; root.addView(status)
-        mic = tv(15f).apply { text = "الميكروفون: مغلق"; setTextColor(Color.GRAY) }; root.addView(mic)
-        startBtn = Button(this).apply { text = "ابدأ المحادثة"; setOnClickListener { toggle() } }; root.addView(startBtn)
-        voiceBtn = Button(this).apply { text = "جرّب الصوت رقم 0"; setOnClickListener { nextVoice() } }; root.addView(voiceBtn)
-        val prefs = getSharedPreferences("voice", Context.MODE_PRIVATE)
+        kid.addView(avatar, FrameLayout.LayoutParams(-1, -1))
+        kidMsg = tv(22f, true).apply { gravity = Gravity.CENTER; setTextColor(Color.rgb(90, 60, 110)); text = "" }
+        kid.addView(kidMsg, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = (56 * dp).toInt(); marginStart = (24 * dp).toInt(); marginEnd = (24 * dp).toInt() })
+        kidBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
+        kid.addView(kidBar, FrameLayout.LayoutParams(-1, (14 * dp).toInt(), Gravity.TOP).apply { topMargin = (112 * dp).toInt(); marginStart = (40 * dp).toInt(); marginEnd = (40 * dp).toInt() })
+        talkBtn = Button(this).apply {
+            textSize = 22f; setTextColor(Color.WHITE); setOnClickListener { toggle() }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(255, 105, 150)) }
+        }
+        kid.addView(talkBtn, FrameLayout.LayoutParams((150 * dp).toInt(), (150 * dp).toInt(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (40 * dp).toInt() })
+        // hidden parent corner
+        val corner = View(this).apply { setOnLongClickListener { gate(); true } }
+        kid.addView(corner, FrameLayout.LayoutParams((90 * dp).toInt(), (90 * dp).toInt(), Gravity.TOP or Gravity.START))
+
+        // ---------------- parent layer
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 48, 32, 32); layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        root.addView(Button(this).apply { text = "رجوع لشاشة الطفلة"; setOnClickListener { parent.visibility = View.GONE } })
+        root.addView(tv(20f, true).apply { text = "منطقة الأهل / المهندس" })
+        status = tv(16f, true).apply { text = "متوقفة" }; root.addView(status)
+        modelInfo = tv(14f).apply { setPadding(0, 12, 0, 8) }; root.addView(modelInfo)
+        root.addView(Button(this).apply { text = "تحميل النماذج (مرة واحدة، حوالي 1 جيجا، على الواي فاي)"; setOnClickListener { download(false) } })
+        root.addView(Button(this).apply { text = "بديل للمقارنة: Qwen3 1.7B"; textSize = 12f; setOnClickListener { download(true) } })
+        voiceBtn = Button(this).apply { text = "جرّب الصوت رقم ${prefs().getInt("sid", 0)}"; setOnClickListener { nextVoice() } }; root.addView(voiceBtn)
         pitchTv = tv(14f); speedTv = tv(14f)
         fun seek(init: Int, max: Int, onChange: (Int) -> Unit) = SeekBar(this).apply {
             this.max = max; progress = init
@@ -87,60 +108,125 @@ class MainActivity : Activity(), EngineListener {
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         }
-        // pitch 0.80..1.60 (progress 0..80), speed 0.80..1.30 (progress 0..50)
-        pitchBar = seek(((prefs.getFloat("pitch", 1f) - 0.8f) * 100).toInt(), 80) { applyVoice(0.8f + it / 100f, null) }
-        speedBar = seek(((prefs.getFloat("speed", 1f) - 0.8f) * 100).toInt(), 50) { applyVoice(null, 0.8f + it / 100f) }
-        root.addView(tv(15f, true).apply { text = "ضبط الصوت (الأصوات الأصلية بالغة، هذا مجرد رفع نبرة وليس صوت طفلة حقيقية)" })
+        pitchBar = seek(((curPitch - 0.8f) * 100).toInt(), 80) { applyVoice(0.8f + it / 100f, null) }
+        speedBar = seek(((curSpeed - 0.8f) * 100).toInt(), 50) { applyVoice(null, 0.8f + it / 100f) }
+        root.addView(tv(14f, true).apply { text = "ضبط الصوت (الأصوات الأصلية بالغة، هذا رفع نبرة وليس صوت طفلة حقيقية)" })
         root.addView(pitchTv); root.addView(pitchBar); root.addView(speedTv); root.addView(speedBar)
         val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("عادي" to 1.0f, "لطيف" to 1.15f, "طفولي خفيف" to 1.3f, "طفولي أعلى" to 1.45f).forEach { (n, p) ->
-            presets.addView(Button(this).apply { text = n; textSize = 12f; setOnClickListener { pitchBar.progress = ((p - 0.8f) * 100).toInt(); applyVoice(p, null); nextVoiceTest(false) } },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            presets.addView(Button(this).apply { text = n; textSize = 12f; setOnClickListener { pitchBar.progress = ((p - 0.8f) * 100).toInt(); applyVoice(p, null); testVoice() } },
+                LinearLayout.LayoutParams(0, -2, 1f))
         }
         root.addView(presets)
-        applyVoice(prefs.getFloat("pitch", 1f), prefs.getFloat("speed", 1f))
-        modelInfo = tv(14f).apply { setPadding(0, 16, 0, 8) }; root.addView(modelInfo)
-        root.addView(Button(this).apply { text = "تحميل النماذج مرة واحدة (Gemma 3 1B، حوالي 1.1 جيجا)"; setOnClickListener { download(false) } })
-        root.addView(Button(this).apply { text = "بديل للمقارنة: Qwen3 1.7B (حوالي 1.1 جيجا)"; setOnClickListener { download(true) } })
-        transcript = tv(16f).apply { setPadding(0, 16, 0, 16) }; root.addView(transcript)
+        applyVoice(curPitch, curSpeed)
+        transcript = tv(15f).apply { setPadding(0, 16, 0, 16) }; root.addView(transcript)
         root.addView(tv(15f, true).apply { text = "شاشة التشخيص (قياسات حقيقية من جهازك)" })
-        diag = tv(13f).apply { typeface = android.graphics.Typeface.MONOSPACE; textDirection = View.TEXT_DIRECTION_LTR }; root.addView(diag)
-        setContentView(ScrollView(this).apply { addView(root) })
+        diag = tv(13f).apply { typeface = Typeface.MONOSPACE; textDirection = View.TEXT_DIRECTION_LTR }; root.addView(diag)
+        parent = ScrollView(this).apply { addView(root); setBackgroundColor(Color.WHITE); visibility = View.GONE }
+
+        setContentView(FrameLayout(this).apply { addView(kid); addView(parent) })
         refreshModelInfo()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        updateKidUi(ChatState.Idle)
+        autoPrepare()
+    }
+
+    // ---------------- parent gate
+    private fun gate() {
+        val a = Random.nextInt(3, 9); val b = Random.nextInt(3, 9)
+        val input = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        AlertDialog.Builder(this).setTitle("للأهل فقط: كم ناتج $a + $b ؟").setView(input)
+            .setPositiveButton("فتح") { _, _ -> if (input.text.toString().trim() == (a + b).toString()) parent.visibility = View.VISIBLE }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    // ---------------- first-run preparation (kid-friendly, no technical text)
+    private fun unmetered(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /** Models are downloaded automatically only on Wi-Fi (unmetered), so no surprise mobile-data cost. */
+    private fun autoPrepare() {
+        if (models.missing().isEmpty()) return
+        if (unmetered()) download(false)
+        else kidMsg.text = "لولو تحتاج واي فاي أول مرة عشان تتجهز.\nقولي لماما أو بابا يشغلون الواي فاي."
     }
 
     private fun refreshModelInfo() {
         val miss = models.missing()
-        modelInfo.text = if (miss.isEmpty()) "النماذج جاهزة (${models.llmFile()?.name}). مجلدها: ${models.root}"
-        else "نواقص: ${miss.joinToString()}\nالمجلد: ${models.root}\n(تقدر تنسخ الملفات يدوياً، أو تحمّلها مرة واحدة بالزر. بعدها التطبيق يشتغل بدون إنترنت.)"
+        modelInfo.text = if (miss.isEmpty()) "النماذج جاهزة (${models.llmFile()?.name}). المجلد: ${models.root}"
+        else "الناقص: ${miss.joinToString()}\nالمجلد: ${models.root}\n(يتحمل تلقائياً على الواي فاي؛ أو انسخ الملفات يدوياً.)"
     }
 
-    private fun download(smart: Boolean) {
+    private val sizeMb = mapOf("VAD" to (0L to 1L), "ASR" to (1L to 119L), "TTS" to (120L to 129L), "LLM" to (249L to 806L))
+
+    private fun download(alt: Boolean) {
         if (busyLoading) return
         busyLoading = true
+        kidBar.visibility = View.VISIBLE; kidBar.progress = 0
+        kidMsg.text = "لولو تتجهز... انتظري شوي"
         ui.launch {
-            try { models.download(smart) { p -> runOnUiThread { modelInfo.text = p } } }
-            catch (e: Throwable) { modelInfo.text = "فشل التحميل: ${e.message}" }
+            try {
+                models.download(alt) { p ->
+                    runOnUiThread {
+                        modelInfo.text = "جاري التحميل: $p"
+                        val m = Regex("^(\\w+)[^:]*: (\\d+) / (\\d+|\\?) MB").find(p)
+                        if (m != null) {
+                            val (off, size) = sizeMb[m.groupValues[1]] ?: (0L to 1L)
+                            kidBar.progress = ((off + m.groupValues[2].toLong().coerceAtMost(size)) * 100 / 1055).toInt().coerceIn(0, 99)
+                        }
+                    }
+                }
+                kidMsg.text = "لولو جاهزة! اضغطي على الزر وكلميني"
+                kidBar.visibility = View.GONE
+            } catch (e: Throwable) {
+                kidMsg.text = "لولو ما قدرت تتجهز الحين.\nقولي لماما أو بابا يجربون مرة ثانية."
+                modelInfo.text = "فشل التحميل: ${e.message}\nاضغط زر التحميل مرة ثانية، يكمل من حيث وقف."
+                kidBar.visibility = View.GONE
+            }
             busyLoading = false; refreshModelInfo()
         }
     }
 
-    private fun ensureEngine(): VoiceEngine = engine ?: VoiceEngine(applicationContext, models, CoroutineScope(SupervisorJob() + Dispatchers.Default), this).also { engine = it; it.pitch = curPitch; it.speechSpeed = curSpeed; it.speakerId = getSharedPreferences("voice", Context.MODE_PRIVATE).getInt("sid", 0) }
+    private fun ensureEngine(): VoiceEngine = engine ?: VoiceEngine(applicationContext, models, CoroutineScope(SupervisorJob() + Dispatchers.Default), this).also {
+        engine = it; it.pitch = curPitch; it.speechSpeed = curSpeed; it.speakerId = prefs().getInt("sid", 0)
+    }
 
     private fun toggle() {
         val e = engine
         if (e != null && e.state != ChatState.Idle && e.state != ChatState.Error) { e.stopSession(); return }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return }
         if (busyLoading) return
-        busyLoading = true; status.text = "أحمّل النماذج..."
+        if (models.missing().isNotEmpty()) { autoPrepare(); if (!busyLoading && unmetered().not()) {} ; return }
+        busyLoading = true; kidMsg.text = "لولو تصحصح..."
         ui.launch {
-            try {
-                val eng = ensureEngine()
-                eng.load()
-                eng.startSession()
-            } catch (t: Throwable) { status.text = "خطأ: ${t.message}"; android.util.Log.e("KidsVoice", "start", t) }
+            try { val eng = ensureEngine(); eng.load(); kidMsg.text = ""; eng.startSession() }
+            catch (t: Throwable) {
+                kidMsg.text = "لولو تعبانة شوي. جرّبي مرة ثانية، أو قولي لماما أو بابا."
+                status.text = "خطأ: ${t.message}"; android.util.Log.e("KidsVoice", "start", t)
+            }
+            busyLoading = false
+        }
+    }
+
+    private fun applyVoice(p: Float?, s: Float?) {
+        if (p != null) curPitch = p
+        if (s != null) curSpeed = s
+        pitchTv.text = "النبرة: x${"%.2f".format(curPitch)}"; speedTv.text = "السرعة: x${"%.2f".format(curSpeed)}"
+        engine?.pitch = curPitch; engine?.speechSpeed = curSpeed
+        prefs().edit().putFloat("pitch", curPitch).putFloat("speed", curSpeed).apply()
+    }
+
+    private fun testVoice() {
+        if (busyLoading) return
+        busyLoading = true
+        ui.launch {
+            try { val eng = ensureEngine(); eng.load(); eng.sayTest("مرحبا يا حبيبتي! أنا لولو. يلا نلعب لعبة حلوة!") }
+            catch (t: Throwable) { status.text = "خطأ: ${t.message}" }
             busyLoading = false
         }
     }
@@ -152,7 +238,7 @@ class MainActivity : Activity(), EngineListener {
             try {
                 val eng = ensureEngine(); eng.load()
                 eng.speakerId = (eng.speakerId + 1) % 5
-                getSharedPreferences("voice", Context.MODE_PRIVATE).edit().putInt("sid", eng.speakerId).apply()
+                prefs().edit().putInt("sid", eng.speakerId).apply()
                 voiceBtn.text = "جرّب الصوت رقم ${eng.speakerId}"
                 eng.sayTest("مرحبا يا حبيبتي! أنا لولو. كيف كان يومك في المدرسة؟")
             } catch (t: Throwable) { status.text = "خطأ: ${t.message}" }
@@ -161,28 +247,31 @@ class MainActivity : Activity(), EngineListener {
     }
 
     override fun onStop() { super.onStop(); engine?.stopSession() } // mic never stays on in the background
-
     override fun onDestroy() { super.onDestroy(); engine?.release(); ui.cancel() }
 
-    // ---- EngineListener (called from background threads)
-    override fun onState(s: ChatState) = runOnUiThread {
-        val (label, color) = when (s) {
-            ChatState.Idle -> "متوقفة" to Color.GRAY
-            ChatState.Listening -> "أسمعك..." to Color.rgb(0, 140, 60)
-            ChatState.Processing -> "أفهم كلامك..." to Color.rgb(200, 120, 0)
-            ChatState.Thinking -> "أفكر..." to Color.rgb(200, 120, 0)
-            ChatState.Speaking -> "أتكلم..." to Color.rgb(30, 90, 200)
-            ChatState.Interrupted -> "تمت المقاطعة" to Color.rgb(160, 0, 160)
-            ChatState.Error -> "خطأ" to Color.RED
-        }
-        status.text = label; status.setTextColor(color); avatar.state = s
+    private fun updateKidUi(s: ChatState) {
         val on = s != ChatState.Idle && s != ChatState.Error
-        mic.text = if (on) "● الميكروفون يعمل" else "الميكروفون: مغلق"; mic.setTextColor(if (on) Color.RED else Color.GRAY)
-        startBtn.text = if (on) "أوقف المحادثة" else "ابدأ المحادثة"
+        talkBtn.text = if (on) "وقّف" else "كلميني"
+        (talkBtn.background as GradientDrawable).setColor(if (on) Color.rgb(120, 120, 140) else Color.rgb(255, 105, 150))
+        if (busyLoading) return
+        kidMsg.text = when (s) {
+            ChatState.Listening -> "أنا أسمعك..."
+            ChatState.Processing, ChatState.Thinking -> "أفكر..."
+            ChatState.Speaking -> ""
+            else -> if (models.missing().isEmpty() && !on) "اضغطي على الزر وكلميني" else kidMsg.text
+        }
     }
-    override fun onUserText(t: String) = runOnUiThread { transcript.append("\nأنتِ: $t\nلولو: ") }
+
+    // ---- EngineListener (background threads)
+    override fun onState(s: ChatState) = runOnUiThread {
+        avatar.state = s
+        status.text = when (s) { ChatState.Idle -> "متوقفة"; ChatState.Listening -> "Listening"; ChatState.Processing -> "Processing"
+            ChatState.Thinking -> "Thinking"; ChatState.Speaking -> "Speaking"; ChatState.Interrupted -> "Interrupted"; ChatState.Error -> "Error" }
+        updateKidUi(s)
+    }
+    override fun onUserText(t: String) = runOnUiThread { transcript.append("\nهي: $t\nلولو: ") }
     override fun onAssistantDelta(t: String, newTurn: Boolean) = runOnUiThread { transcript.append(t) }
-    override fun onLog(line: String) = runOnUiThread { diag.append("")  }
+    override fun onLog(line: String) {}
     override fun onMetrics(m: Metrics) = runOnUiThread {
         diag.text = buildString {
             appendLine("model load total : ${m.loadMs} ms")
@@ -190,7 +279,7 @@ class MainActivity : Activity(), EngineListener {
             appendLine("LLM first token  : ${m.llmFirstTokenMs} ms")
             appendLine("LLM speed        : ${"%.1f".format(m.llmTokensPerSec)} tok/s (${m.llmTokens} tokens)")
             appendLine("TTS first audio  : ${m.ttsFirstChunkMs} ms")
-            appendLine("end-to-first-aud : ${m.endToFirstAudioMs} ms (after you stopped talking)")
+            appendLine("end-to-first-aud : ${m.endToFirstAudioMs} ms (after speech ended)")
             appendLine("interrupt stop   : ${m.interruptStopMs} ms")
             appendLine("RAM (PSS)        : ${m.ramPssMb} MB")
             appendLine("battery          : ${m.batteryPct}% ${m.batteryTempC} C, thermal=${m.thermal}")

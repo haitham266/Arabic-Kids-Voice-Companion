@@ -94,7 +94,10 @@ class AvatarView(context: Context) : View(context) {
             val raise = when (st) { ChatState.Listening -> 4f; ChatState.Thinking -> 3f; ChatState.Speaking -> 1.5f; else -> 0f }
             stroke(hair, 2f * s)
             val by = ey - 12 * s - raise * s
-            c.drawLine(ex - 6 * s, by + side * 1.2f * s, ex + 6 * s, by - side * 1.2f * s, p)
+            val outerY = by + 1.6f * s; val innerY = by - 0.6f * s   // inner end higher = friendly look
+            val yl = if (side < 0) outerY else innerY; val yr = if (side < 0) innerY else outerY
+            val br = Path().apply { moveTo(ex - 6 * s, yl); quadTo(ex, by - 2.8f * s, ex + 6 * s, yr) }
+            p.style = Paint.Style.STROKE; c.drawPath(br, p)
             // cheek
             fill(Color.argb(110, 255, 110, 130)); c.drawCircle(ex + side * 3 * s, cy + 14 * s, 5.5f * s, p)
         }

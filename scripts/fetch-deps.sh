@@ -2,7 +2,7 @@
 # Fetches the two external code dependencies (not committed to git): llama.cpp (pinned) and the sherpa-onnx AAR.
 set -euo pipefail
 cd "$(dirname "$0")/../android"
-LLAMA_COMMIT=c1d3746
+LLAMA_COMMIT=171527522610996f5f0acf12334e185156ca8f44 # v1.1.0 stable release (2026-11-26); do not pin random master snapshots
 SHERPA_VERSION=2.0.3
 mkdir -p third_party app/libs
 if [ ! -d third_party/llama.cpp ]; then

@@ -43,6 +43,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlin.concurrent.thread
 import kotlin.coroutines.coroutineContext
@@ -130,6 +131,7 @@ class VoiceEngine(
     /** Loads all models. Takes a while the first time; safe to call twice. */
     suspend fun load() = withContext(Dispatchers.IO) {
         if (loaded) return@withContext
+        CrashMark.mark("engine: loading models")
         val t0 = SystemClock.elapsedRealtime()
         val miss = models.missing()
         require(miss.isEmpty()) { "نواقص: " + miss.joinToString() }
@@ -192,6 +194,7 @@ class VoiceEngine(
 
     /** Test the voice without the rest of the pipeline. */
     suspend fun sayTest(text: String) = withContext(Dispatchers.Default) {
+        CrashMark.mark("test voice button")
         if (!loaded) return@withContext
         setState(ChatState.Speaking)
         try { speak(text, SystemClock.elapsedRealtime()) } finally { if (state == ChatState.Speaking) setState(ChatState.Idle) }
@@ -286,15 +289,22 @@ class VoiceEngine(
     private fun startTurn(samples: FloatArray) {
         turnJob?.cancel()
         turnJob = scope.launch(Dispatchers.Default) {
-            try { runTurn(samples) }
+            try {
+                // hard cap: a wedged native call must never leave the kid stuck on "thinking" forever
+                withTimeoutOrNull(120_000) { runTurn(samples) } ?: run {
+                    CrashMark.mark("turn: timeout after 120 s, recovering")
+                    setState(ChatState.Listening)
+                }
+            }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Throwable) { log("ERROR: ${e.message}"); setState(ChatState.Error) ; setState(ChatState.Listening) }
+            catch (e: Throwable) { log("ERROR: ${e.message}"); CrashMark.mark("turn: kotlin error " + e.javaClass.simpleName); setState(ChatState.Error) ; setState(ChatState.Listening) }
         }
     }
 
     private suspend fun runTurn(samples: FloatArray) {
         val t0 = SystemClock.elapsedRealtime()
         setState(ChatState.Processing)
+        CrashMark.mark("turn: ASR start")
         val rec = asr!!
         val text: String
         val ta = SystemClock.elapsedRealtime()
@@ -306,10 +316,12 @@ class VoiceEngine(
         } finally { stream.release() }
         metrics = metrics.copy(asrMs = SystemClock.elapsedRealtime() - ta, asrAudioMs = samples.size * 1000L / 16000)
         listener.onMetrics(metrics)
+        CrashMark.mark("turn: ASR done, " + text.length + " chars")
         if (text.length < 2) { setState(ChatState.Listening); return }
         listener.onUserText(text)
 
         setState(ChatState.Thinking)
+        CrashMark.mark("turn: LLM start")
         val eng = llm!!
         withTimeout(5000) { eng.state.first { it is InferenceEngine.State.ModelReady } }
 
@@ -333,12 +345,13 @@ class VoiceEngine(
                 eng.sendUserPrompt(if (models.llmFile()?.name?.contains("Qwen3") == true) text + Persona.NO_THINK else text, 160).collect { tok ->
                     tokens++
                     val now = SystemClock.elapsedRealtime()
-                    if (first < 0) first = now - tl
+                    if (first < 0) { first = now - tl; CrashMark.mark("turn: LLM first token") }
                     lastTok = now
                     val visible = filter.push(tok)
                     if (visible.isNotEmpty()) { listener.onAssistantDelta(visible, newTurn); newTurn = false; split.push(visible) }
                 }
                 split.flush()
+                CrashMark.mark("turn: LLM done, " + tokens + " tokens")
             } finally {
                 queue.close()
                 val dur = max(1L, lastTok - (tl + max(first, 0))) / 1000f
@@ -348,6 +361,7 @@ class VoiceEngine(
             }
             speaker.join()
         }
+        CrashMark.mark("turn: finished")
         synchronized(levelFrames) { levelFrames.clear(); levelBase = -1 }
         if (coroutineContext.isActive && !bargeInSeen) setState(ChatState.Listening)
     }
@@ -355,6 +369,7 @@ class VoiceEngine(
     /** Synthesizes and plays one sentence. Returns elapsed ms since [turnStart] of the first audio, or -1. */
     private suspend fun speak(text: String, turnStart: Long): Long {
         val t = tts!!; val tr = track!!
+        CrashMark.mark("tts: synth start, " + text.length + " chars")
         val gen = GenerationConfig(sid = speakerId.coerceIn(0, max(0, t.numSpeakers() - 1)), speed = speechSpeed,
             numSteps = 5, extra = mapOf("lang" to "ar"))
         val ts = SystemClock.elapsedRealtime()
@@ -367,6 +382,7 @@ class VoiceEngine(
                 if (!job.isActive) return@generateWithConfigAndCallback 0
                 if (firstAt < 0) {
                     firstAt = SystemClock.elapsedRealtime()
+                    CrashMark.mark("tts: first audio chunk")
                     metrics = metrics.copy(ttsFirstChunkMs = firstAt - ts, endToFirstAudioMs = firstAt - turnStart)
                     listener.onMetrics(metrics)
                     if (state != ChatState.Interrupted) setState(ChatState.Speaking)
@@ -389,6 +405,7 @@ class VoiceEngine(
         } finally {
             if (!job.isActive) stopPlayback()
         }
+        CrashMark.mark("tts: sentence done")
         return if (firstAt > 0) firstAt - turnStart else -1
     }
 
@@ -408,8 +425,8 @@ class VoiceEngine(
 
     companion object {
         private const val TAG = "KidsVoice"
-        /** 10 x 32 ms = 320 ms of continuous speech while the character talks = the child is interrupting. */
-        const val BARGE_IN_CHUNKS = 10
+        /** 20 x 32 ms = 640 ms of continuous speech while the character talks = the child is interrupting. */
+        const val BARGE_IN_CHUNKS = 20
         private val STRIP = Regex("[\\*#_`~•\\u2600-\\u27BF\\uD83C-\\uDBFF\\uDC00-\\uDFFF\\[\\]<>|]")
         fun cleanForSpeech(s: String) = s.replace(STRIP, " ").replace(Regex("\\s+"), " ").trim()
     }

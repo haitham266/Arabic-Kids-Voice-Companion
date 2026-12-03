@@ -40,6 +40,7 @@ class MainActivity : Activity(), EngineListener {
     private lateinit var models: Models
     private var engine: VoiceEngine? = null
     private var busyLoading = false
+    private var lastCrash: String? = null
     private var curPitch = 1f
     private var curSpeed = 1f
 
@@ -69,6 +70,14 @@ class MainActivity : Activity(), EngineListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         models = Models(this)
+        CrashMark.init(this)
+        lastCrash = CrashMark.read()
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            CrashMark.mark("kotlin crash: " + e.javaClass.simpleName + ": " + (e.message ?: ""))
+            CrashMark.append(android.util.Log.getStackTraceString(e))
+            prevHandler?.uncaughtException(t, e)
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         curPitch = prefs().getFloat("pitch", 1.2f); curSpeed = prefs().getFloat("speed", 1f) // friendly default: slightly raised pitch, chosen by us so kids never see a slider
         val dp = resources.displayMetrics.density
@@ -120,6 +129,9 @@ class MainActivity : Activity(), EngineListener {
         root.addView(presets)
         applyVoice(curPitch, curSpeed)
         transcript = tv(15f).apply { setPadding(0, 16, 0, 16) }; root.addView(transcript)
+        lastCrash?.let { transcript.text = "للأهل فقط: آخر تشغيل انتهى فجأة عند الخطوة:
+$it
+(أرسل لقطة لهذه الشاشة مع أي بلاغ)" }
         root.addView(tv(15f, true).apply { text = "شاشة التشخيص (قياسات حقيقية من جهازك)" })
         diag = tv(13f).apply { typeface = Typeface.MONOSPACE; textDirection = View.TEXT_DIRECTION_LTR }; root.addView(diag)
         parentLayer = ScrollView(this).apply { addView(root); setBackgroundColor(Color.WHITE); visibility = View.GONE }
@@ -246,7 +258,7 @@ class MainActivity : Activity(), EngineListener {
         }
     }
 
-    override fun onStop() { super.onStop(); engine?.stopSession() } // mic never stays on in the background
+    override fun onStop() { super.onStop(); engine?.stopSession(); CrashMark.clear() } // mic never stays on in the background; clean exit clears the crash marker
     override fun onDestroy() { super.onDestroy(); engine?.release(); ui.cancel() }
 
     private fun updateKidUi(s: ChatState) {

@@ -11,6 +11,8 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.content.Context
 import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +37,31 @@ class MainActivity : Activity(), EngineListener {
     private lateinit var startBtn: Button
     private lateinit var voiceBtn: Button
     private var busyLoading = false
+    private lateinit var pitchTv: TextView
+    private lateinit var speedTv: TextView
+    private lateinit var pitchBar: SeekBar
+    private lateinit var speedBar: SeekBar
+    private var curPitch = 1f
+    private var curSpeed = 1f
+
+    private fun applyVoice(p: Float?, s: Float?) {
+        if (p != null) curPitch = p
+        if (s != null) curSpeed = s
+        pitchTv.text = "النبرة: x${"%.2f".format(curPitch)}"
+        speedTv.text = "السرعة: x${"%.2f".format(curSpeed)}"
+        engine?.pitch = curPitch; engine?.speechSpeed = curSpeed
+        getSharedPreferences("voice", Context.MODE_PRIVATE).edit().putFloat("pitch", curPitch).putFloat("speed", curSpeed).apply()
+    }
+    private fun nextVoiceTest(advance: Boolean) = if (advance) nextVoice() else testVoice()
+    private fun testVoice() {
+        if (busyLoading) return
+        busyLoading = true
+        ui.launch {
+            try { val eng = ensureEngine(); eng.load(); eng.sayTest("مرحبا يا حبيبتي! أنا لولو. يلا نلعب لعبة حلوة!") }
+            catch (t: Throwable) { status.text = "خطأ: ${t.message}" }
+            busyLoading = false
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,6 +74,28 @@ class MainActivity : Activity(), EngineListener {
         mic = tv(15f).apply { text = "الميكروفون: مغلق"; setTextColor(Color.GRAY) }; root.addView(mic)
         startBtn = Button(this).apply { text = "ابدأ المحادثة"; setOnClickListener { toggle() } }; root.addView(startBtn)
         voiceBtn = Button(this).apply { text = "جرّب الصوت رقم 0"; setOnClickListener { nextVoice() } }; root.addView(voiceBtn)
+        val prefs = getSharedPreferences("voice", Context.MODE_PRIVATE)
+        pitchTv = tv(14f); speedTv = tv(14f)
+        fun seek(init: Int, max: Int, onChange: (Int) -> Unit) = SeekBar(this).apply {
+            this.max = max; progress = init
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) { if (fromUser) onChange(p) }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        // pitch 0.80..1.60 (progress 0..80), speed 0.80..1.30 (progress 0..50)
+        pitchBar = seek(((prefs.getFloat("pitch", 1f) - 0.8f) * 100).toInt(), 80) { applyVoice(0.8f + it / 100f, null) }
+        speedBar = seek(((prefs.getFloat("speed", 1f) - 0.8f) * 100).toInt(), 50) { applyVoice(null, 0.8f + it / 100f) }
+        root.addView(tv(15f, true).apply { text = "ضبط الصوت (الأصوات الأصلية بالغة، هذا مجرد رفع نبرة وليس صوت طفلة حقيقية)" })
+        root.addView(pitchTv); root.addView(pitchBar); root.addView(speedTv); root.addView(speedBar)
+        val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("عادي" to 1.0f, "لطيف" to 1.15f, "طفولي خفيف" to 1.3f, "طفولي أعلى" to 1.45f).forEach { (n, p) ->
+            presets.addView(Button(this).apply { text = n; textSize = 12f; setOnClickListener { pitchBar.progress = ((p - 0.8f) * 100).toInt(); applyVoice(p, null); nextVoiceTest(false) } },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        root.addView(presets)
+        applyVoice(prefs.getFloat("pitch", 1f), prefs.getFloat("speed", 1f))
         modelInfo = tv(14f).apply { setPadding(0, 16, 0, 8) }; root.addView(modelInfo)
         root.addView(Button(this).apply { text = "تحميل النماذج مرة واحدة (Gemma 3 1B، حوالي 1.1 جيجا)"; setOnClickListener { download(false) } })
         root.addView(Button(this).apply { text = "بديل للمقارنة: Qwen3 1.7B (حوالي 1.1 جيجا)"; setOnClickListener { download(true) } })
@@ -75,7 +124,7 @@ class MainActivity : Activity(), EngineListener {
         }
     }
 
-    private fun ensureEngine(): VoiceEngine = engine ?: VoiceEngine(applicationContext, models, CoroutineScope(SupervisorJob() + Dispatchers.Default), this).also { engine = it }
+    private fun ensureEngine(): VoiceEngine = engine ?: VoiceEngine(applicationContext, models, CoroutineScope(SupervisorJob() + Dispatchers.Default), this).also { engine = it; it.pitch = curPitch; it.speechSpeed = curSpeed; it.speakerId = getSharedPreferences("voice", Context.MODE_PRIVATE).getInt("sid", 0) }
 
     private fun toggle() {
         val e = engine
@@ -100,6 +149,7 @@ class MainActivity : Activity(), EngineListener {
             try {
                 val eng = ensureEngine(); eng.load()
                 eng.speakerId = (eng.speakerId + 1) % 5
+                getSharedPreferences("voice", Context.MODE_PRIVATE).edit().putInt("sid", eng.speakerId).apply()
                 voiceBtn.text = "جرّب الصوت رقم ${eng.speakerId}"
                 eng.sayTest("مرحبا يا حبيبتي! أنا لولو. كيف كان يومك في المدرسة؟")
             } catch (t: Throwable) { status.text = "خطأ: ${t.message}" }

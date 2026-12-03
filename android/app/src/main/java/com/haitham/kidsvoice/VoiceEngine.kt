@@ -82,6 +82,8 @@ class VoiceEngine(
     @Volatile var state = ChatState.Idle; private set
     @Volatile var speakerId = 0
     @Volatile var speechSpeed = 1.0f
+    /** Playback pitch (1.0 = unchanged). Raised pitch makes the adult preset voice sound smaller; it is not a real child voice. */
+    @Volatile var pitch = 1.0f
     var metrics = Metrics(); private set
 
     private var vad: Vad? = null
@@ -331,6 +333,7 @@ class VoiceEngine(
         var firstAt = -1L
         val job = coroutineContext
         tr.play()
+        runCatching { tr.playbackParams = android.media.PlaybackParams().setSpeed(1f).setPitch(pitch.coerceIn(0.5f, 2.0f)) }
         try {
             t.generateWithConfigAndCallback(text, gen) { chunk ->
                 if (!job.isActive) return@generateWithConfigAndCallback 0

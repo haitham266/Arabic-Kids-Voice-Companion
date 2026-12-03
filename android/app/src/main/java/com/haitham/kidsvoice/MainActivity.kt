@@ -49,7 +49,7 @@ class MainActivity : Activity(), EngineListener {
     private lateinit var kidBar: ProgressBar
     private lateinit var talkBtn: Button
     // parent layer
-    private lateinit var parent: ScrollView
+    private lateinit var parentLayer: ScrollView
     private lateinit var status: TextView
     private lateinit var modelInfo: TextView
     private lateinit var transcript: TextView
@@ -92,7 +92,7 @@ class MainActivity : Activity(), EngineListener {
 
         // ---------------- parent layer
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 48, 32, 32); layoutDirection = View.LAYOUT_DIRECTION_RTL }
-        root.addView(Button(this).apply { text = "رجوع لشاشة الطفلة"; setOnClickListener { parent.visibility = View.GONE } })
+        root.addView(Button(this).apply { text = "رجوع لشاشة الطفلة"; setOnClickListener { parentLayer.visibility = View.GONE } })
         root.addView(tv(20f, true).apply { text = "منطقة الأهل / المهندس" })
         status = tv(16f, true).apply { text = "متوقفة" }; root.addView(status)
         modelInfo = tv(14f).apply { setPadding(0, 12, 0, 8) }; root.addView(modelInfo)
@@ -122,9 +122,9 @@ class MainActivity : Activity(), EngineListener {
         transcript = tv(15f).apply { setPadding(0, 16, 0, 16) }; root.addView(transcript)
         root.addView(tv(15f, true).apply { text = "شاشة التشخيص (قياسات حقيقية من جهازك)" })
         diag = tv(13f).apply { typeface = Typeface.MONOSPACE; textDirection = View.TEXT_DIRECTION_LTR }; root.addView(diag)
-        parent = ScrollView(this).apply { addView(root); setBackgroundColor(Color.WHITE); visibility = View.GONE }
+        parentLayer = ScrollView(this).apply { addView(root); setBackgroundColor(Color.WHITE); visibility = View.GONE }
 
-        setContentView(FrameLayout(this).apply { addView(kid); addView(parent) })
+        setContentView(FrameLayout(this).apply { addView(kid); addView(parentLayer) })
         refreshModelInfo()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
@@ -137,7 +137,7 @@ class MainActivity : Activity(), EngineListener {
         val a = Random.nextInt(3, 9); val b = Random.nextInt(3, 9)
         val input = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER }
         AlertDialog.Builder(this).setTitle("للأهل فقط: كم ناتج $a + $b ؟").setView(input)
-            .setPositiveButton("فتح") { _, _ -> if (input.text.toString().trim() == (a + b).toString()) parent.visibility = View.VISIBLE }
+            .setPositiveButton("فتح") { _, _ -> if (input.text.toString().trim() == (a + b).toString()) parentLayer.visibility = View.VISIBLE }
             .setNegativeButton("إلغاء", null).show()
     }
 

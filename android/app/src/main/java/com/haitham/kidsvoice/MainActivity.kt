@@ -70,7 +70,7 @@ class MainActivity : Activity(), EngineListener {
         super.onCreate(savedInstanceState)
         models = Models(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        curPitch = prefs().getFloat("pitch", 1f); curSpeed = prefs().getFloat("speed", 1f)
+        curPitch = prefs().getFloat("pitch", 1.2f); curSpeed = prefs().getFloat("speed", 1f) // friendly default: slightly raised pitch, chosen by us so kids never see a slider
         val dp = resources.displayMetrics.density
 
         // ---------------- kid layer

@@ -41,7 +41,7 @@ class CallEngine(
     private val onState: (ChatState) -> Unit,
     private val onReply: (String) -> Unit,
     private val onFailure: (String) -> Unit,
-) {
+) : VoiceSession {
     private companion object { const val RATE = 24000; const val MAX_RETRIES = 8 }
 
     private class Chunk(val generation: Int, val item: String, val pcm: ShortArray)
@@ -50,14 +50,14 @@ class CallEngine(
     private val http = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build()
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-    @Volatile var active = false; private set
+    @Volatile override var active = false; private set
     @Volatile var state = ChatState.Idle; private set
     @Volatile private var socket: WebSocket? = null
     @Volatile private var configured = false
     /** Bumped on every interruption so that audio still queued from the old reply is dropped. */
     @Volatile private var generation = 0
     private var retries = 0
-    @Volatile var lastSpeechAt = 0L; private set
+    @Volatile override var lastSpeechAt = 0L; private set
 
     private val queue = LinkedBlockingQueue<Chunk>()
     private var micThread: Thread? = null
@@ -70,7 +70,7 @@ class CallEngine(
     private var itemStart = 0L
     private val levels = ArrayDeque<Pair<Long, Float>>()
 
-    fun start() {
+    override fun start() {
         if (active) return
         active = true; retries = 0; lastSpeechAt = System.currentTimeMillis()
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -83,7 +83,7 @@ class CallEngine(
         connect()
     }
 
-    fun stop() {
+    override fun stop() {
         if (!active) return
         active = false; configured = false; generation++
         main.removeCallbacksAndMessages(null)
@@ -97,7 +97,7 @@ class CallEngine(
     }
 
     /** Loudness (0..1) of what is being heard right now, for the character's mouth. */
-    fun currentLevel(): Float = synchronized(trackLock) {
+    override fun currentLevel(): Float = synchronized(trackLock) {
         val head = head()
         while (levels.isNotEmpty() && levels.first().first <= head) levels.removeFirst()
         levels.firstOrNull()?.second ?: 0f

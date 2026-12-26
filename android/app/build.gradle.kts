@@ -11,8 +11,8 @@ android {
         applicationId = "com.haitham.kidsvoice"
         minSdk = 33
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.3.0-online"
+        versionCode = 11
+        versionName = "0.3.1-online"
     }
     signingConfigs {
         create("lulu") {

@@ -34,7 +34,10 @@ import kotlin.random.Random
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var settings: Settings
-    private lateinit var engine: CallEngine
+    private lateinit var call: CallEngine
+    private lateinit var echo: EchoEngine
+    /** The free repeat game unless the parent chose the smart call. */
+    private val engine: VoiceSession get() = if (settings.smart) call else echo
     private lateinit var avatar: AvatarView
     private lateinit var message: TextView
     private lateinit var callButton: Button
@@ -50,16 +53,17 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
         val dp = resources.displayMetrics.density
-        engine = CallEngine(applicationContext, settings, ::showState,
+        call = CallEngine(applicationContext, settings, ::showState,
             onReply = { replies = (replies + "\nلولو: " + it).takeLast(3000) },
             onFailure = { lastError = it; message.text = "لولو ما قدرت تتصل. قولي لماما أو بابا." })
+        echo = EchoEngine(::showState, onFailure = { lastError = it; message.text = "لولو ما قدرت تسمعك. قولي لماما أو بابا." })
 
         avatar = AvatarView(this).apply { levelSource = { engine.currentLevel() } }
         message = TextView(this).apply { textSize = 22f; gravity = Gravity.CENTER; setTextColor(ink); setTypeface(typeface, Typeface.BOLD); textDirection = View.TEXT_DIRECTION_RTL }
         callButton = Button(this).apply {
             textSize = 24f; setTextColor(Color.WHITE); isAllCaps = false
             background = GradientDrawable().apply { cornerRadius = 40 * dp; setColor(pink) }
-            setOnClickListener { if (engine.active) engine.stop() else call() }
+            setOnClickListener { if (engine.active) engine.stop() else begin() }
         }
         val corner = View(this).apply { setOnLongClickListener { gate(); true }; contentDescription = "للأهل" }
         val lock = TextView(this).apply { text = "🔒"; textSize = 22f; gravity = Gravity.CENTER }
@@ -87,7 +91,11 @@ class MainActivity : Activity() {
 
     private fun showState(s: ChatState) {
         avatar.state = s
-        callButton.text = if (s == ChatState.Idle) "اتصلي بلولو" else "إنهاء المكالمة"
+        callButton.text = when {
+            s != ChatState.Idle -> "خلاص"
+            settings.smart -> "اتصلي بلولو"
+            else -> "كلمي لولو"
+        }
         (callButton.background as GradientDrawable).setColor(if (s == ChatState.Idle) pink else Color.rgb(201, 42, 62))
         message.text = when (s) {
             ChatState.Idle -> "لولو تستناك"
@@ -112,13 +120,13 @@ class MainActivity : Activity() {
             settings.usedSeconds = settings.usedSeconds + 1
             val quiet = System.currentTimeMillis() - maxOf(engine.lastSpeechAt, 0L)
             if (!allowedNow()) { val why = message.text; engine.stop(); message.text = why; return }
-            if (quiet > 5 * 60_000) { engine.stop(); message.text = "لولو قفلت المكالمة. اتصلي متى تشتي"; return }
+            if (quiet > 5 * 60_000) { engine.stop(); message.text = "لولو ترتاح. كلميها متى تشتي"; return }
             main.postDelayed(this, 1000)
         }
     }
 
-    private fun call() {
-        if (!settings.ready()) { message.text = "لولو لسه ما تجهزت. قولي لماما أو بابا."; return }
+    private fun begin() {
+        if (settings.smart && !settings.ready()) { message.text = "لولو لسه ما تجهزت. قولي لماما أو بابا."; return }
         if (!allowedNow()) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
@@ -131,7 +139,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != 1) return
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) call()
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) begin()
         else message.text = "لولو ما تقدر تسمعك بدون إذن المايك"
     }
 
@@ -160,6 +168,7 @@ class MainActivity : Activity() {
             g.check(1000 + selected.coerceIn(0, names.size - 1)); root.addView(g); return g
         }
 
+        val mode = choice("الوضع", listOf("تكرار الصوت (مجاني، بدون إنترنت)", "مكالمة ذكية (Azure، مدفوعة)"), if (settings.smart) 1 else 0)
         val characters = choice("الشخصية", listOf("لولو", "الكرتونية", "صورة من جوالك"), settings.character)
         root.addView(Button(this).apply {
             text = "اختيار الصورة"
@@ -186,6 +195,7 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = "حفظ ورجوع"
             setOnClickListener {
+                settings.smart = mode.checkedRadioButtonId == 1001
                 settings.character = characters.checkedRadioButtonId - 1000
                 settings.childName = name.text.toString()
                 settings.voice = voices[voice.checkedRadioButtonId - 1000]

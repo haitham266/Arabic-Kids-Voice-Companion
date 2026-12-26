@@ -19,6 +19,7 @@ class Settings(context: Context) {
     private val p = context.getSharedPreferences("lulu", Context.MODE_PRIVATE)
     val photoFile = File(context.filesDir, "character_photo")
 
+    var smart: Boolean get() = p.getBoolean("smart", false); set(v) = p.edit().putBoolean("smart", v).apply()
     var endpoint: String get() = p.getString("endpoint", "")!!; set(v) = p.edit().putString("endpoint", v.trim()).apply()
     var deployment: String get() = p.getString("deployment", "")!!; set(v) = p.edit().putString("deployment", v.trim()).apply()
     var childName: String get() = p.getString("childName", "")!!; set(v) = p.edit().putString("childName", v.trim()).apply()

@@ -6,15 +6,13 @@ plugins {
 android {
     namespace = "com.haitham.kidsvoice"
     compileSdk = 36
-    ndkVersion = "29.0.13113456"
 
     defaultConfig {
         applicationId = "com.haitham.kidsvoice"
         minSdk = 33
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.2.4-phase1"
-        ndk { abiFilters += listOf("arm64-v8a") }
+        versionCode = 10
+        versionName = "0.3.0-online"
     }
     signingConfigs {
         create("lulu") {
@@ -37,14 +35,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlin { jvmToolchain(17) }
-    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 dependencies {
-    implementation(project(":llmlib"))
-    // sherpa-onnx (ASR, VAD, TTS). The AAR is downloaded by CI / scripts/fetch-deps.sh.
-    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.commons.compress)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

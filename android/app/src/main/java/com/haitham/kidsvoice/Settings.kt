@@ -26,8 +26,8 @@ class Settings(context: Context) {
     var voice: String get() = p.getString("voice", "shimmer")!!; set(v) = p.edit().putString("voice", v).apply()
     var pitch: Float get() = p.getFloat("pitch", 1.2f); set(v) = p.edit().putFloat("pitch", v).apply()
     var character: Int get() = p.getInt("character", AvatarView.LULU); set(v) = p.edit().putInt("character", v).apply()
-    var dailyMinutes: Int get() = p.getInt("dailyMinutes", 10); set(v) = p.edit().putInt("dailyMinutes", v).apply()
-    var bedtimeHour: Int get() = p.getInt("bedtimeHour", 20); set(v) = p.edit().putInt("bedtimeHour", v).apply()
+    var dailyMinutes: Int get() = p.getInt("dailyMinutes", 0); set(v) = p.edit().putInt("dailyMinutes", v).apply()
+    var bedtimeHour: Int get() = p.getInt("bedtimeHour", 24); set(v) = p.edit().putInt("bedtimeHour", v).apply()
 
     private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     var usedSeconds: Int

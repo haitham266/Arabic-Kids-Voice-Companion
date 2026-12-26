@@ -109,8 +109,8 @@ class MainActivity : Activity() {
 
     private fun allowedNow(): Boolean {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        if (hour >= settings.bedtimeHour || hour < 6) { message.text = "لولو نايمة الآن. نتكلم بكرة"; return false }
-        if (settings.usedSeconds >= settings.dailyMinutes * 60) { message.text = "خلص وقت اليوم. نتكلم بكرة"; return false }
+        if (settings.bedtimeHour < 24 && (hour >= settings.bedtimeHour || hour < 6)) { message.text = "لولو نايمة الآن. نتكلم بكرة"; return false }
+        if (settings.dailyMinutes > 0 && settings.usedSeconds >= settings.dailyMinutes * 60) { message.text = "خلص وقت اليوم. نتكلم بكرة"; return false }
         return true
     }
 
@@ -120,7 +120,7 @@ class MainActivity : Activity() {
             settings.usedSeconds = settings.usedSeconds + 1
             val quiet = System.currentTimeMillis() - maxOf(engine.lastSpeechAt, 0L)
             if (!allowedNow()) { val why = message.text; engine.stop(); message.text = why; return }
-            if (quiet > 5 * 60_000) { engine.stop(); message.text = "لولو ترتاح. كلميها متى تشتي"; return }
+            if (settings.smart && quiet > 5 * 60_000) { engine.stop(); message.text = "لولو ترتاح. كلميها متى تشتي"; return }
             main.postDelayed(this, 1000)
         }
     }
@@ -156,6 +156,7 @@ class MainActivity : Activity() {
 
     private fun openSettings() {
         engine.stop()
+        callButton.visibility = View.GONE
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 64, 40, 64); layoutDirection = View.LAYOUT_DIRECTION_RTL }
         fun field(title: String, value: String, type: Int = InputType.TYPE_CLASS_TEXT): EditText {
             root.addView(label(title))
@@ -183,8 +184,8 @@ class MainActivity : Activity() {
         val pitch = choice("النبرة (رفع نبرة صوت بالغ، ليس صوت طفلة حقيقي)", listOf("عادية", "لطيفة", "طفولية", "طفولية أعلى"),
             pitches.indexOfFirst { it >= settings.pitch - 0.01f })
 
-        val minutes = field("الحد اليومي بالدقائق", settings.dailyMinutes.toString(), InputType.TYPE_CLASS_NUMBER)
-        val bedtime = field("وقت النوم (ساعة من 7 إلى 24)", settings.bedtimeHour.toString(), InputType.TYPE_CLASS_NUMBER)
+        val minutes = field("الحد اليومي بالدقائق (0 = بدون حد)", settings.dailyMinutes.toString(), InputType.TYPE_CLASS_NUMBER)
+        val bedtime = field("وقت النوم (ساعة من 7 إلى 23، أو 24 = بدون)", settings.bedtimeHour.toString(), InputType.TYPE_CLASS_NUMBER)
         root.addView(label("اليوم: ${settings.usedSeconds / 60} دقيقة"))
 
         val endpoint = field("عنوان Azure (Endpoint)", settings.endpoint, InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_CLASS_TEXT)
@@ -200,8 +201,8 @@ class MainActivity : Activity() {
                 settings.childName = name.text.toString()
                 settings.voice = voices[voice.checkedRadioButtonId - 1000]
                 settings.pitch = pitches[pitch.checkedRadioButtonId - 1000]
-                settings.dailyMinutes = (minutes.text.toString().toIntOrNull() ?: 10).coerceIn(1, 240)
-                settings.bedtimeHour = (bedtime.text.toString().toIntOrNull() ?: 20).coerceIn(7, 24)
+                settings.dailyMinutes = (minutes.text.toString().toIntOrNull() ?: 0).coerceIn(0, 1440)
+                settings.bedtimeHour = (bedtime.text.toString().toIntOrNull() ?: 24).coerceIn(7, 24)
                 settings.endpoint = endpoint.text.toString()
                 settings.deployment = deployment.text.toString()
                 if (key.text.isNotBlank()) settings.apiKey = key.text.toString()
@@ -216,6 +217,7 @@ class MainActivity : Activity() {
 
     private fun closeSettings() {
         parentLayer?.let { page.removeView(it) }; parentLayer = null
+        callButton.visibility = View.VISIBLE
         showCharacter()
         showState(ChatState.Idle)
     }

@@ -3,10 +3,12 @@ package com.haitham.kidsvoice
 import android.annotation.SuppressLint
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.PlaybackParams
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import kotlin.concurrent.thread
@@ -76,7 +78,7 @@ class EchoEngine(
         try {
             rec.startRecording()
             while (active) {
-                if (rec.read(frame, 0, FRAME, AudioRecord.READ_BLOCKING) < FRAME) { Thread.sleep(10); continue }
+                if (rec.read(frame, 0, FRAME) < FRAME) { Thread.sleep(10); continue }
                 val v = rms(frame, 0, FRAME)
                 val isLoud = v > maxOf(0.02f, noise * 3f)
                 if (!speaking) {
@@ -113,18 +115,18 @@ class EchoEngine(
         val gain = (26000f / peak).coerceIn(1f, 8f)
         for (i in pcm.indices) pcm[i] = (pcm[i] * gain).toInt().coerceIn(-32768, 32767).toShort()
 
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setBufferSizeInBytes(pcm.size * 2)
-            .setTransferMode(AudioTrack.MODE_STATIC).build()
+        val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+        val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+        // this constructor exists since Android 5
+        val track = AudioTrack(attributes, format, pcm.size * 2, AudioTrack.MODE_STATIC, AudioManager.AUDIO_SESSION_ID_GENERATE)
         try {
             track.write(pcm, 0, pcm.size)
-            track.playbackParams = PlaybackParams().setSpeed(1.1f).setPitch(PITCH)
+            if (Build.VERSION.SDK_INT >= 23) track.playbackParams = PlaybackParams().setSpeed(1.1f).setPitch(PITCH)
+            else track.playbackRate = (RATE * 1.4f).toInt() // older phones: faster and higher together
             track.play()
-            val deadline = System.currentTimeMillis() + pcm.size * 1000L / RATE + 1000
+            val deadline = System.currentTimeMillis() + pcm.size * 1000L / RATE + 1000 // playback is never slower than this
             while (active && System.currentTimeMillis() < deadline) {
                 val head = track.playbackHeadPosition
                 if (head >= pcm.size) break

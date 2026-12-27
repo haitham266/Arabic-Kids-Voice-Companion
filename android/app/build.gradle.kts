@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId = "com.haitham.kidsvoice"
-        minSdk = 33
+        minSdk = 21
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.3.2-online"
+        versionCode = 13
+        versionName = "0.3.3-online"
     }
     signingConfigs {
         create("lulu") {
@@ -38,7 +38,6 @@ android {
 }
 
 dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.kotlinx.coroutines.android)
+    implementation("androidx.core:core-ktx:1.13.1") // last line that still runs on Android 5
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

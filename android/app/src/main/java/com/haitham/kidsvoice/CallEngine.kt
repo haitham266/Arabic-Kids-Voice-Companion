@@ -12,6 +12,7 @@ import android.media.MediaRecorder
 import android.media.PlaybackParams
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -74,9 +75,14 @@ class CallEngine(
         if (active) return
         active = true; retries = 0; lastSpeechAt = System.currentTimeMillis()
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        if (Build.VERSION.SDK_INT >= 31) {
         val outputs = audio.availableCommunicationDevices
         val headset = outputs.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
         if (!headset) outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.let { audio.setCommunicationDevice(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            audio.isSpeakerphoneOn = !audio.isWiredHeadsetOn && !audio.isBluetoothScoOn
+        }
         track = buildTrack()
         playThread = thread(name = "lulu-play") { playLoop() }
         micThread = thread(name = "lulu-mic") { micLoop() }
@@ -91,7 +97,7 @@ class CallEngine(
         micThread?.join(1000); playThread?.join(1000)
         queue.clear()
         synchronized(trackLock) { track?.release(); track = null; levels.clear() }
-        audio.clearCommunicationDevice()
+        if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice()
         audio.mode = AudioManager.MODE_NORMAL
         setState(ChatState.Idle)
     }
@@ -221,7 +227,7 @@ class CallEngine(
                 .setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setBufferSizeInBytes(maxOf(min, RATE / 2))
             .setTransferMode(AudioTrack.MODE_STREAM).build()
-            .also { t -> runCatching { t.setStartThresholdInFrames(RATE / 20) }; runCatching { t.playbackParams = PlaybackParams().setSpeed(1f).setPitch(settings.pitch.coerceIn(0.8f, 1.6f)) } }
+            .also { t -> if (Build.VERSION.SDK_INT >= 31) runCatching { t.setStartThresholdInFrames(RATE / 20) }; runCatching { t.playbackParams = PlaybackParams().setSpeed(1f).setPitch(settings.pitch.coerceIn(0.8f, 1.6f)) } }
     }
 
     private fun playLoop() {

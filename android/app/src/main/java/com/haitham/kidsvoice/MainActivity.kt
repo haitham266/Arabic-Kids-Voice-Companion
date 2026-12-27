@@ -5,10 +5,12 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -82,10 +84,12 @@ class MainActivity : Activity() {
     private fun showCharacter() {
         avatar.character = settings.character
         avatar.photo = if (settings.photoFile.exists())
-            runCatching { ImageDecoder.decodeBitmap(ImageDecoder.createSource(settings.photoFile)) { d, info, _ ->
-                d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                d.setTargetSampleSize(maxOf(1, minOf(info.size.width, info.size.height) / 900))
-            } }.getOrNull()
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(settings.photoFile)) { d, info, _ ->
+                    d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    d.setTargetSampleSize(maxOf(1, minOf(info.size.width, info.size.height) / 900))
+                } else BitmapFactory.decodeFile(settings.photoFile.path, BitmapFactory.Options().apply { inSampleSize = 4 })
+            }.getOrNull()
         else null
     }
 
@@ -128,7 +132,7 @@ class MainActivity : Activity() {
     private fun begin() {
         if (settings.smart && !settings.ready()) { message.text = "لولو لسه ما تجهزت. قولي لماما أو بابا."; return }
         if (!allowedNow()) return
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -170,6 +174,7 @@ class MainActivity : Activity() {
         }
 
         val mode = choice("الوضع", listOf("تكرار الصوت (مجاني، بدون إنترنت)", "مكالمة ذكية (Azure، مدفوعة)"), if (settings.smart) 1 else 0)
+        if (Build.VERSION.SDK_INT < 23) mode.getChildAt(1).visibility = View.GONE
         val characters = choice("الشخصية", listOf("لولو", "الكرتونية", "صورة من جوالك"), settings.character)
         root.addView(Button(this).apply {
             text = "اختيار الصورة"
@@ -192,6 +197,8 @@ class MainActivity : Activity() {
         val deployment = field("اسم النشر (Deployment)", settings.deployment)
         val key = field(if (settings.apiKey.isEmpty()) "المفتاح (API key)" else "المفتاح محفوظ. اكتب فقط إذا تشتي تغيره", "",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+
+        if (Build.VERSION.SDK_INT < 23) for (v in listOf(endpoint, deployment, key)) { v.visibility = View.GONE; root.getChildAt(root.indexOfChild(v) - 1).visibility = View.GONE }
 
         root.addView(Button(this).apply {
             text = "حفظ ورجوع"
